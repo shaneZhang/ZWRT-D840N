@@ -36,7 +36,37 @@ jobs:
 
       - name: Install feeds
         run: |
-          ./scripts/feeds update -a
+          indexes=()
+          while read -r type name source; do
+            [[ -z "$type" || "$type" == \#* ]] && continue
+            revision=${source##*^}
+            [[ "$type" == src-git && "$source" == *^* && "$revision" =~ ^[0-9a-f]{40}$ ]] || {
+              echo "::error::Expected a pinned Git feed: $name"
+              exit 1
+            }
+            dir="feeds/$name"
+            git init -q "$dir"
+            git -C "$dir" remote add origin "${source%^*}"
+            for attempt in 1 2 3; do
+              if git -C "$dir" -c http.version=HTTP/1.1 fetch --no-tags --depth=1 origin "$revision"; then
+                break
+              fi
+              if [[ $attempt == 3 ]]; then
+                echo "::error::Cannot fetch $name at $revision after $attempt attempts"
+                exit 1
+              fi
+              sleep $((attempt * 5))
+            done
+            git -C "$dir" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$dir" rev-parse HEAD)" = "$revision"
+            git -C "$dir" submodule update --init --recursive --depth 1
+            indexes+=("$dir.index")
+          done < feeds.conf.default
+          test "${#indexes[@]}" -gt 0
+          ./scripts/feeds update -i
+          for index in "${indexes[@]}"; do
+            test -s "$index" || { echo "::error::Empty or missing $index"; exit 1; }
+          done
           ./scripts/feeds install -a
 
       - name: Use this repository for online updates
