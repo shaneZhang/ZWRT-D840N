@@ -15,7 +15,7 @@ jobs:
   firmware:
     runs-on: ubuntu-24.04
     env:
-      APPS: luci-app-zte-iptv luci-app-prism luci-app-flowproxy luci-app-fwupdate luci-app-lxc
+      APPS: luci-app-zte-iptv luci-app-prism luci-app-flowproxy luci-app-fwupdate
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,9 +36,6 @@ jobs:
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          if [ -L package/feeds/luci/luci-app-lxc ]; then
-            ./scripts/feeds uninstall luci-app-lxc
-          fi
 
       - name: Use this repository for online updates
         run: |
@@ -53,9 +50,6 @@ jobs:
           printf '%s\n' CONFIG_TARGET_zte=y CONFIG_TARGET_zte_zx279133=y "$profile" > .config
           for app in $APPS; do
             echo "CONFIG_PACKAGE_$app=y" >> .config
-          done
-          for feature in CGROUPS CGROUP_DEVICE CGROUP_PIDS NAMESPACES UTS_NS IPC_NS USER_NS PID_NS NET_NS POSIX_MQUEUE; do
-            echo "CONFIG_KERNEL_$feature=y" >> .config
           done
           make defconfig
           for app in $APPS; do
@@ -129,7 +123,7 @@ jobs:
 
           - 首次刷机请先阅读 [SK-D840N 刷机指南]($source/blob/$GITHUB_SHA/docs/ttl-flash-sk-d840n.md)，使用 initramfs.itb 进行内存引导。
           - 正式安装或升级使用 squashfs-sysupgrade-r*.bin，刷机时请将指南中的文件名换成实际下载的文件名。
-          - 已预装 IPTV、Prism、FlowProxy、在线升级和 LXC。
+          - 已预装 IPTV、Prism、FlowProxy 和在线升级。
           - 下载后请对照 sha256sums 校验固件。
           EOF
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \

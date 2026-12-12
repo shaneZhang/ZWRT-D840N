@@ -140,7 +140,6 @@ ZWRT v3.0 将 NPU PPU 指令 SRAM（`ZX279133` `12,288` 槽 / `ZX279132` `16,384
 | **`dae`** | `package/network/services/dae` | eBPF 高性能透明代理服务（v2.1.1） |
 | **`mcfast`** | `package/network/services/mcfast` | 基于 eBPF 的组播入口快速转发服务 |
 | **`luci-app-fwupdate`** / `fwupdate` | `package/utils/` | GitHub Releases 固件版本检测与在线升级插件 |
-| **`luci-app-lxc`** | `package/utils/luci-app-lxc` | LXC 容器 Web 管理界面 |
 | **`luci-theme-aerowrt`** | `package/utils/luci-theme-aerowrt` | AeroWRT 主题 |
 
 ---
