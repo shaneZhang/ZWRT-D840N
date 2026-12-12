@@ -15,6 +15,7 @@ define Device/skyworth_sk-d840n
   $(Device/zte-xgpon-onu-zxboot-ubi)
   DEVICE_VENDOR := Skyworth
   DEVICE_MODEL := SK-D840N
+  DEVICE_PACKAGES += tailscale luci-app-tailscale luci-i18n-tailscale-zh-cn
   DEVICE_DTS := zx279133-skyworth-sk-d840n
   DEVICE_DTS_CONFIG := conf@133
   SUPPORTED_DEVICES := skyworth,sk-d840n

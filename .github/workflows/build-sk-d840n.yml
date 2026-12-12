@@ -15,7 +15,9 @@ jobs:
   firmware:
     runs-on: ubuntu-24.04
     env:
-      APPS: luci-app-zte-iptv luci-app-prism luci-app-flowproxy luci-app-fwupdate
+      APPS: >-
+        luci-app-zte-iptv luci-app-prism luci-app-flowproxy luci-app-fwupdate
+        tailscale luci-app-tailscale luci-i18n-tailscale-zh-cn
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
