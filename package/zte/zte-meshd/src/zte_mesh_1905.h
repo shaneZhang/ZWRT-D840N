@@ -238,15 +238,23 @@ struct i1905_peer {
 	bool tp_uplink_confirmed;
 	bool tp_ageout_done;
 	bool tp_sta_no_guest;
+	bool tp_wlan_no_bs;
+	bool tp_pmk_locked;
+	uint8_t tp_pmk_idx;
 	uint8_t tp_led_caps;	/* bit0=mesh_led_enable, bit1=sys_led_enable */
 	uint8_t tp_poll_step;
+	uint8_t tp_wlan_sync_tries;
 	uint8_t tp_anonce[32];
 	uint8_t tp_snonce[32];
 	uint8_t tp_ptk[20];
 	int64_t tp_last_bh_inform_mono;
+	int64_t tp_54_sent_mono;
+	int64_t tp_pw_ok_mono;
+	int64_t tp_last_rekey_kick_mono;
 	int64_t tp_topo_sync_mono;
 	int64_t tp_ageout_until_mono;
 	int64_t tp_last_ds_mono;
+	int64_t tp_wlan_sync_mono;
 	char tp_dev_json[1536];
 	char tp_led_json[384];
 	char tp_port_json[2560];
@@ -331,6 +339,7 @@ struct i1905_ctx {
 	bool wps_gate_1905;
 	bool ieee80211k;
 	bool ieee80211v;
+	bool smart_connect;
 	bool band_steer;
 	bool roam_force;
 	bool wifi5_compat;
@@ -345,6 +354,7 @@ struct i1905_ctx {
 	int64_t pair_until_mono;
 	int64_t diag_until_mono;
 	int64_t last_disc_mono;
+	int64_t last_tick_mono;
 	int64_t last_auto_ann_mono;
 	int64_t last_auto_req_mono;
 	int64_t last_auto_offer_mono;
@@ -367,6 +377,8 @@ struct i1905_ctx {
 	/* Persistent enrolled 1905 Agent MAC whitelist (allowed buttonless 0x000A Renew) */
 	uint8_t enrolled_count;
 	uint8_t enrolled_macs[I1905_MAX_PEERS][6];
+	uint8_t tp_enrolled_count;
+	uint8_t tp_enrolled_macs[I1905_MAX_PEERS][6];
 
 	/* BSS slots for WSC M2 / M8 auto-configuration */
 	uint8_t bss_count;
@@ -376,6 +388,9 @@ struct i1905_ctx {
 	struct wsc_registrar_sess wsc_sess[I1905_WSC_MAX_SESSIONS];
 
 	/* TP-Link EasyMesh CAP CCM session keys (00:0A:EB sub 0x56/0x58/0x59) */
+	char tp_token_ssid[33];
+	uint8_t tp_token_cand_cnt;
+	char tp_token_cands[6][33];
 	bool tp_keys_ready;
 	bool tp_pmk_valid;
 	uint8_t tp_pmk_token[32];
@@ -428,6 +443,10 @@ void i1905_init(struct i1905_ctx *ctx, const uint8_t al_mac[6],
 		i1905_tx_fn tx_cb, i1905_event_fn ev_cb, void *cb_priv);
 void i1905_set_enrolled_macs(struct i1905_ctx *ctx,
 			     const uint8_t (*macs)[6], uint8_t count);
+void i1905_set_tp_enrolled_macs(struct i1905_ctx *ctx,
+				const uint8_t (*macs)[6], uint8_t count);
+void i1905_set_tp_token_cands(struct i1905_ctx *ctx,
+			      const char (*cands)[33], uint8_t count);
 bool i1905_is_mac_enrolled(const struct i1905_ctx *ctx, const uint8_t mac[6]);
 
 /* RX entry point for raw Ethernet payload (after 14B Ethernet header, EtherType 0x893A) */
@@ -458,6 +477,7 @@ int i1905_send_zte_mlo_sync(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6], 
 int i1905_send_tplink_led(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6], bool on);
 int i1905_send_tplink_txpower(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6],
 			      uint8_t band, uint8_t level);
+int i1905_send_tplink_wireless_config(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6]);
 int i1905_send_tplink_reboot(struct i1905_ctx *ctx, const uint8_t dst_al_mac[6]);
 int i1905_forget_peer(struct i1905_ctx *ctx, const uint8_t al_mac[6]);
 
