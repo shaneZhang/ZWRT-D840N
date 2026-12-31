@@ -134,6 +134,8 @@ struct qmesh_node_sim {
 	char     rsp_join_json[1024];
 	char     rsp_gkey_json[256];
 	char     rsp_rpt_json[512];
+	bool     expect_join_reject;
+	bool     stalist_first;
 	bool     done;
 };
 
@@ -196,11 +198,26 @@ static void *qmesh_node_thread(void *arg)
 	assert(recv_tlv12_stream(sim->fd, &t, body, sizeof(body), &blen) == 0);
 	assert(t == 0x06U && blen == 0U);
 
+	/* An unpaired host tries another message type to get authorised */
+	if (sim->stalist_first) {
+		(void)send_enc_tlv12(sim->fd, sim->sk, 0x1BU,
+				     "{\"mac\":\"F8:32:E4:AA:BB:02\",\"sta_list\":["
+				     "{\"sta\":\"CC:DD:EE:11:22:33\",\"rssi\":-20}]}");
+		assert(recv_tlv12_stream(sim->fd, &t, body, sizeof(body), &blen) != 0);
+		sim->done = true;
+		return NULL;
+	}
+
 	/* Step 6: Encrypted REQ_JOIN (0x0F) -> RSP_JOIN (0x10) -> ACK_JOIN (0x11) */
 	(void)send_enc_tlv12(sim->fd, sim->sk, 0x0FU,
 			     "{\"mac\":\"F8:32:E4:AA:BB:02\",\"model\":\"QWRT-AX1800\","
 			     "\"fwver\":\"R26.12.20\",\"ip\":\"192.168.1.3\","
 			     "\"ch2g\":11,\"ch5g\":149}");
+	if (sim->expect_join_reject) {
+		assert(recv_tlv12_stream(sim->fd, &t, body, sizeof(body), &blen) != 0);
+		sim->done = true;
+		return NULL;
+	}
 	assert(recv_tlv12_stream(sim->fd, &t, body, sizeof(body), &blen) == 0);
 	assert(t == 0x10U);
 	assert(zmesh_ecb256_open_padded(sim->sk, body, blen,
@@ -252,6 +269,7 @@ struct am_host_env {
 	size_t                 node_count;
 	unsigned               client_reports;
 	struct zmesh_client_ir last_cli;
+	bool                   keep_proto;	/* as can_override_node_proto() */
 };
 
 static struct zmesh_node_ir *am_find_node(void *ctx, const uint8_t al_mac[6])
@@ -271,7 +289,7 @@ static struct zmesh_node_ir *am_find_or_add_node(void *ctx, const uint8_t al_mac
 	struct am_host_env *env = (struct am_host_env *)ctx;
 	struct zmesh_node_ir *nd = am_find_node(ctx, al_mac);
 	if (nd) {
-		if (proto_id && proto_id[0])
+		if (proto_id && proto_id[0] && !env->keep_proto)
 			snprintf(nd->proto_id, sizeof(nd->proto_id), "%s", proto_id);
 		nd->online = true;
 		return nd;
@@ -410,8 +428,80 @@ int main(void)
 	}
 	assert(henv.node_count == 1U);
 	assert(strcmp(henv.nodes[0].proto_id, "aimesh") == 0);
+	/* A discovery packet with the MAC of a node of another protocol changes nothing */
+	henv.keep_proto = true;
+	snprintf(henv.nodes[0].proto_id, sizeof(henv.nodes[0].proto_id), "zmesh_ext");
+	snprintf(henv.nodes[0].vendor, sizeof(henv.nodes[0].vendor), "ZWRT");
+	assert(zmesh_aimesh_parse_ibox_pkt(&hapi, ibox, 512U, "192.168.1.66") == 0);
+	assert(strcmp(henv.nodes[0].proto_id, "zmesh_ext") == 0);
+	assert(strcmp(henv.nodes[0].vendor, "ZWRT") == 0);
+	assert(strcmp(henv.nodes[0].mgmt_ip, "192.168.1.66") != 0);
+	snprintf(henv.nodes[0].proto_id, sizeof(henv.nodes[0].proto_id), "aimesh");
+	henv.keep_proto = false;
 	printf("[PASS] Stage Z4 CP-Z4-02 (FG-ZIR-14): UDP 9999 512B IBOX Discovery + 5-Invariant Guards\n");
 
+	/* Isolate persisted AiMesh peer list in a temp directory */
+	{
+		char state_dir[128];
+		(void)snprintf(state_dir, sizeof(state_dir), "/tmp/zmesh_am_test_%ld", (long)getpid());
+		(void)setenv("ZMESH_STATE_DIR", state_dir, 1);
+	}
+
+	/* 3a. Verify unauthenticated JOIN is rejected when pairing_open == false */
+	hapi.pairing_open = false;
+	{
+		int deny_sv[2];
+		assert(socketpair(AF_UNIX, SOCK_STREAM, 0, deny_sv) == 0);
+		assert(zmesh_aimesh_accept_test_tcp(deny_sv[0], "192.168.1.3") == 0);
+		memset(&sim, 0, sizeof(sim));
+		sim.fd = deny_sv[1];
+		sim.expect_join_reject = true;
+		assert(pthread_create(&tid, NULL, qmesh_node_thread, &sim) == 0);
+		for (tick = 0U; tick < 60U && !sim.done; ++tick) {
+			sleep_ms(5U);
+			hapi.now_ms = zmesh_mono_ms();
+			zmeshd_ir_dispatch_tick(&ir, &hapi, henv.nodes, henv.node_count);
+		}
+		assert(sim.done);
+		(void)pthread_join(tid, NULL);
+		(void)close(deny_sv[1]);
+	}
+	printf("[PASS] Stage Z4 Security Gate: Unpaired JOIN rejected when pairing_open=false\n");
+
+	/*
+	 * 3a2. Nor any other encrypted message, also when the claimed MAC is that of
+	 * a paired node: no session, no client reports, no change of the node.
+	 */
+	nd = am_find_node(&henv, re_mac);
+	assert(nd != NULL && nd->radio_count == 0U);
+	for (tick = 0U; tick < 2U; ++tick) {
+		int deny_sv[2];
+		unsigned k;
+
+		nd->encrypted_ready = (tick == 1U);
+		assert(socketpair(AF_UNIX, SOCK_STREAM, 0, deny_sv) == 0);
+		assert(zmesh_aimesh_accept_test_tcp(deny_sv[0], "192.168.1.3") == 0);
+		memset(&sim, 0, sizeof(sim));
+		sim.fd = deny_sv[1];
+		sim.stalist_first = (tick == 0U);
+		sim.expect_join_reject = (tick == 1U);
+		assert(pthread_create(&tid, NULL, qmesh_node_thread, &sim) == 0);
+		for (k = 0U; k < 60U && !sim.done; ++k) {
+			sleep_ms(5U);
+			hapi.now_ms = zmesh_mono_ms();
+			zmeshd_ir_dispatch_tick(&ir, &hapi, henv.nodes, henv.node_count);
+		}
+		assert(sim.done);
+		(void)pthread_join(tid, NULL);
+		(void)close(deny_sv[1]);
+		assert(nd->encrypted_ready == (tick == 1U));
+		assert(henv.client_reports == 0U && nd->radio_count == 0U);
+	}
+	nd->encrypted_ready = false;
+	printf("[PASS] Stage Z4 Security Gate: STALIST does not authorise, encrypted_ready is no pairing\n");
+
+	/* 3b. Open pairing window for legitimate AiMesh join */
+	hapi.pairing_open = true;
 	/* 3. Full TCP 7788 RSA-2048 + AES-256-ECB + SHA256 Handshake + Join + GKey + STAList + RPT */
 	assert(socketpair(AF_UNIX, SOCK_STREAM, 0, tcp_sv) == 0);
 	assert(zmesh_aimesh_accept_test_tcp(tcp_sv[0], "192.168.1.3") == 0);
@@ -433,6 +523,16 @@ int main(void)
 	assert(strcmp(nd->model, "QWRT-AX1800") == 0);
 	assert(strcmp(nd->fw_ver, "R26.12.20") == 0);
 	assert(nd->radio_count == 2U);
+	/* Channels as reported, nothing assumed about the width */
+	assert(nd->radios[0].channel == 11U && nd->radios[1].channel == 149U);
+	assert((nd->radios[1].valid & ZMESH_RV_CHANNEL) != 0U);
+	assert(nd->radios[1].bw_mhz == 0U && nd->radios[1].htmode[0] == '\0');
+	/* Radio settings are not possible, and not claimed */
+	assert((nd->caps_mask & ZMESH_CAP_RADIO_OVERRIDE) == 0U);
+	memset(&act, 0, sizeof(act));
+	act.kind = ZMESH_ACT_RADIO_CFG;
+	act.set = ZMESH_SET_CHANNEL;
+	assert(zmeshd_ir_exec_action(&ir, &hapi, nd, &act) == ZMESH_ERR_UNSUPPORTED);
 	assert(nd->link_rssi_dbm == -58);
 	assert(strstr(sim.rsp_join_json, "\"ssid\":\"ZMesh-Pro\"") != NULL);
 	assert(strstr(sim.rsp_join_json, "\"wpa_psk\":\"MeshPass#2026\"") != NULL);
@@ -444,6 +544,28 @@ int main(void)
 	assert(henv.last_cli.tx_mbps == 2402U && henv.last_cli.rx_mbps == 1201U);
 	assert(strcmp(henv.last_cli.hostname, "iPhone16Pro") == 0);
 	printf("[PASS] Stage Z4 TCP 7788 RSA-2048/AES-256-ECB Handshake + RSP_JOIN/GKEY/STALIST/RPT\n");
+
+	/* 3c. Verify reboot persistence: paired peer reconnects with pairing_open=false & encrypted_ready=false */
+	hapi.pairing_open = false;
+	nd->encrypted_ready = false;
+	{
+		int re_sv[2];
+		assert(socketpair(AF_UNIX, SOCK_STREAM, 0, re_sv) == 0);
+		assert(zmesh_aimesh_accept_test_tcp(re_sv[0], "192.168.1.3") == 0);
+		memset(&sim, 0, sizeof(sim));
+		sim.fd = re_sv[1];
+		assert(pthread_create(&tid, NULL, qmesh_node_thread, &sim) == 0);
+		for (tick = 0U; tick < 60U && !sim.done; ++tick) {
+			sleep_ms(5U);
+			hapi.now_ms = zmesh_mono_ms();
+			zmeshd_ir_dispatch_tick(&ir, &hapi, henv.nodes, henv.node_count);
+		}
+		assert(sim.done);
+		(void)pthread_join(tid, NULL);
+		(void)close(re_sv[1]);
+		assert(nd->encrypted_ready);
+	}
+	printf("[PASS] Stage Z4 Reboot Persistence: Authorized peer reconnects with pairing_open=false\n");
 
 	/* 4. Active UDP 7788 REQ_NTF (0x0D): Wireless Sync, RAST Roam Steer, LED, Unbind Leave */
 	{

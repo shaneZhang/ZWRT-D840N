@@ -37,14 +37,13 @@ define Device/cmcc_fxm6000
 	kmod-zte-zx279201 \
 	kmod-mt7915e \
 	kmod-mt7916-firmware \
+	kmod-zte-nnp-wed \
+	zte-nnp-wed-diag \
 	wpad-openssl \
 	zte-wlan-caldata \
 	zte-fttrd \
 	luci-app-zte-fttr \
 	$(ZTE_WIFI_MESH_PACKAGES)
   SUPPORTED_DEVICES := cmcc,fxm6000
-  # Hold back persistent flash images until on-device sysupgrade + rollback
-  # and zwrt-ppu-selftest verification are reported (initramfs still builds).
-  IMAGES :=
 endef
 TARGET_DEVICES += cmcc_fxm6000
